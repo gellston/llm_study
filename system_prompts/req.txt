@@ -1,0 +1,718 @@
+# 다중 언어 정적 코드 분석 시스템 - 요구사항 명세서
+
+**문서 버전**: 2.0  
+**작성일**: 2026-01-08  
+**목적**: 구현을 위한 요구사항 및 기술 스택 정의
+
+---
+
+## 1. 시스템 개요
+
+### 1.1 목적
+
+GitLab 기반 다중 언어(C++, C#) 프로젝트에 대한 정적 코드 분석 및 자동화된 코드 리뷰 시스템
+
+### 1.2 지원 범위
+
+| 구분 | 상세 |
+|------|------|
+| **지원 언어** | C++ (C++11~C++23), C (C99~C17), C# (.NET 6/7/8) |
+| **지원 표준** | CWE v4.17, MISRA C 2023, MISRA C++ 2023, CERT C/C++, Microsoft CA Rules |
+| **GitLab** | GitLab EE (Standalone) |
+
+---
+
+## 2. 기술 스택
+
+### 2.1 Backend
+
+| 구분 | 기술 | 버전 |
+|------|------|------|
+| 런타임 | .NET | 8.0 |
+| 언어 | C# | 12 |
+| 프레임워크 | ASP.NET Core Web API | 8.0 |
+
+### 2.2 C# 분석 도구
+
+| 도구 | 용도 | 패키지/버전 |
+|------|------|-------------|
+| Roslyn | 정적 분석, 복잡도 | Microsoft.CodeAnalysis.CSharp 4.8.0 |
+| NetAnalyzers | CA 규칙 | Microsoft.CodeAnalysis.NetAnalyzers 8.0.0 |
+
+### 2.3 C++ 분석 도구
+
+| 도구 | 용도 | 버전 |
+|------|------|------|
+| Clang-Tidy | 정적 분석, 모던 C++, 보안 | LLVM 17+ |
+| Cppcheck | 버그 탐지, MISRA 애드온 | 2.13+ |
+| Clang Static Analyzer | 심층 경로 분석 | LLVM 17+ |
+
+### 2.4 MISRA 전용 도구 (선택)
+
+| 도구 | 제공사 | 비고 |
+|------|--------|------|
+| PC-lint Plus | Gimpel Software | 상용, 완전한 MISRA 준수 |
+| Polyspace | MathWorks | 상용, 형식 검증 |
+| Cppcheck MISRA addon | 오픈소스 | 무료, 부분 지원 |
+
+### 2.5 Infrastructure
+
+| 서비스 | 이미지/기술 | 용도 |
+|--------|-------------|------|
+| API Service | .NET 8 + C++ 도구 | 메인 분석 서비스 |
+| Redis | redis:7-alpine | 상태 관리, 캐싱 |
+| Qdrant | qdrant/qdrant:latest | Vector DB |
+| TEI | text-embeddings-inference | 임베딩 생성 |
+| vLLM | vllm-openai | LLM 추론 (gpt-oss-120b) |
+
+---
+
+## 3. 기능 요구사항
+
+### 3.1 언어 감지 및 라우팅
+
+| ID | 요구사항 | 우선순위 |
+|----|----------|----------|
+| FR-001 | 파일 확장자 기반 언어 자동 감지 | 필수 |
+| FR-002 | .h 파일은 내용 기반 C/C++ 구분 | 필수 |
+| FR-003 | 언어별 적절한 분석 엔진 라우팅 | 필수 |
+
+**지원 확장자:**
+- C#: `.cs`
+- C++: `.cpp`, `.cc`, `.cxx`, `.c++`, `.hpp`, `.hh`, `.hxx`, `.h++`
+- C: `.c`, `.h`
+
+### 3.2 C++ 정적 분석
+
+| ID | 요구사항 | 우선순위 |
+|----|----------|----------|
+| FR-010 | Clang-Tidy 실행 및 결과 파싱 | 필수 |
+| FR-011 | Cppcheck 실행 및 결과 파싱 | 필수 |
+| FR-012 | MISRA C/C++ 2023 규칙 검사 | 필수 |
+| FR-013 | C++ 표준 버전 지정 (c++11~c++23) | 필수 |
+| FR-014 | 컴파일 플래그 전달 | 권장 |
+
+**Clang-Tidy 지원 체커:**
+- `clang-analyzer-*` (Clang Static Analyzer)
+- `bugprone-*` (버그 패턴)
+- `cert-*` (CERT C/C++)
+- `cppcoreguidelines-*` (C++ Core Guidelines)
+- `modernize-*` (모던 C++ 전환)
+- `performance-*` (성능)
+- `readability-*` (가독성)
+- `misc-*` (기타)
+
+**Cppcheck 기능:**
+- 버그 탐지
+- 미정의 동작 검사
+- 메모리 누수 탐지
+- MISRA 애드온 (`--addon=misra`)
+- CWE 매핑 (`--cwe`)
+
+### 3.3 C# 정적 분석
+
+| ID | 요구사항 | 우선순위 |
+|----|----------|----------|
+| FR-020 | Roslyn 기반 CA 규칙 적용 | 필수 |
+| FR-021 | Vector DB 기반 타입 컨텍스트 해석 | 필수 |
+| FR-022 | Nullable Reference Types 검사 | 권장 |
+| FR-023 | 보안 분석기 통합 | 권장 |
+
+**CA 규칙 범위:**
+- CA1000-CA1999: Design
+- CA2000-CA2999: Reliability
+- CA3000-CA5999: Security
+- CS8600-CS8999: Nullable
+
+### 3.4 복잡도 분석
+
+| ID | 요구사항 | 우선순위 |
+|----|----------|----------|
+| FR-030 | Cyclomatic Complexity 계산 | 필수 |
+| FR-031 | Cognitive Complexity 계산 | 필수 |
+| FR-032 | Maintainability Index 계산 | 권장 |
+| FR-033 | Lines of Code 측정 | 필수 |
+| FR-034 | Class Coupling 분석 | 권장 |
+
+**임계값 (기본값):**
+
+| 메트릭 | Warning | Error | Critical |
+|--------|---------|-------|----------|
+| Cyclomatic | 10 | 20 | 50 |
+| Cognitive | 5 | 10 | 25 |
+| Method LOC | 30 | 50 | - |
+| Class LOC | 300 | 500 | - |
+| Coupling | 5 | 10 | - |
+
+| Maintainability Index | 등급 |
+|----------------------|------|
+| 80-100 | Good |
+| 60-79 | Moderate |
+| 40-59 | Difficult |
+| 0-39 | Critical |
+
+### 3.5 표준 준수
+
+| ID | 요구사항 | 우선순위 |
+|----|----------|----------|
+| FR-040 | CWE v4.17 매핑 | 필수 |
+| FR-041 | MISRA C 2023 규칙 매핑 | 필수 |
+| FR-042 | MISRA C++ 2023 규칙 매핑 | 필수 |
+| FR-043 | CERT C/C++ 규칙 매핑 | 권장 |
+
+**주요 CWE 매핑:**
+
+| CWE ID | 설명 | 관련 도구 |
+|--------|------|-----------|
+| CWE-89 | SQL Injection | Roslyn CA2100 |
+| CWE-79 | XSS | Roslyn CA3002 |
+| CWE-119 | Buffer Overflow | Clang-Tidy, Cppcheck |
+| CWE-120 | Buffer Copy without Size Check | Clang-Tidy |
+| CWE-416 | Use After Free | Clang-Tidy, Cppcheck |
+| CWE-476 | NULL Pointer Dereference | Clang-Tidy, Cppcheck |
+| CWE-401 | Memory Leak | Cppcheck |
+| CWE-798 | Hard-coded Credentials | 커스텀 패턴 |
+
+### 3.6 GitLab 통합
+
+| ID | 요구사항 | 우선순위 |
+|----|----------|----------|
+| FR-050 | MR Webhook 이벤트 처리 | 필수 |
+| FR-051 | Inline Comment 생성 | 필수 |
+| FR-052 | Suggested Changes 생성 | 필수 |
+| FR-053 | Code Quality Report 발행 | 권장 |
+| FR-054 | Diff 영역 내 라인만 코멘트 | 필수 |
+| FR-055 | Position 계산 (base/head sha) | 필수 |
+| FR-056 | 배치 처리 (Rate Limit 준수) | 필수 |
+
+**Suggested Changes 형식:**
+```markdown
+```suggestion
+수정된 코드
+```
+```
+
+**Code Quality Report 형식:**
+- type: issue
+- check_name: 규칙 ID
+- description: 설명
+- fingerprint: SHA256 해시
+- severity: critical/major/minor/info
+- location: 파일, 라인
+
+### 3.7 설정 관리
+
+| ID | 요구사항 | 우선순위 |
+|----|----------|----------|
+| FR-060 | review.md 파일 파싱 | 필수 |
+| FR-061 | 언어별 분석 설정 | 필수 |
+| FR-062 | 표준별 규칙 활성화/비활성화 | 필수 |
+| FR-063 | 규칙별 심각도 오버라이드 | 필수 |
+| FR-064 | 복잡도 임계값 설정 | 권장 |
+| FR-065 | 설정 Redis 캐싱 (TTL 1시간) | 필수 |
+
+### 3.8 LLM 통합
+
+| ID | 요구사항 | 우선순위 |
+|----|----------|----------|
+| FR-070 | 정적 분석 결과 기반 리뷰 생성 | 필수 |
+| FR-071 | RAG 컨텍스트 통합 | 필수 |
+| FR-072 | Code Fix 생성 | 필수 |
+| FR-073 | 복잡도 리팩토링 제안 | 권장 |
+| FR-074 | 언어별 프롬프트 최적화 | 권장 |
+
+---
+
+## 4. 비기능 요구사항
+
+### 4.1 성능
+
+| 항목 | 목표 |
+|------|------|
+| C# 파일 분석 | 3-8초 |
+| C++ 파일 분석 | 8-15초 |
+| MR 전체 (10파일, 혼합) | 60-120초 |
+| 동시 MR 처리 | 10개 |
+| Vector 검색 | < 200ms |
+
+### 4.2 확장성
+
+| 항목 | 요구사항 |
+|------|----------|
+| 파일 병렬 처리 | 최대 10개 |
+| 프로젝트 크기 | 최대 1000 파일 |
+| GitLab Rate Limit | 600 req/min 준수 |
+
+### 4.3 정확도
+
+| 항목 | 목표 |
+|------|------|
+| CA 규칙 동작률 (C#) | 80-90% |
+| Clang-Tidy 체크 (C++) | 95%+ |
+| MISRA 커버리지 | 70-80% |
+| 오탐률 (False Positive) | < 20% |
+
+### 4.4 가용성
+
+| 항목 | 요구사항 |
+|------|----------|
+| 서비스 가용성 | 99% |
+| 자동 재시작 | Docker restart policy |
+| Health Check | /api/health 엔드포인트 |
+
+---
+
+## 5. 데이터 모델 요구사항
+
+### 5.1 분석 결과 (AnalysisResult)
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| FilePath | string | 파일 경로 |
+| Language | enum | C#, Cpp, C |
+| Issues | List | 이슈 목록 |
+| Complexity | object | 복잡도 리포트 |
+| ToolsUsed | string[] | 사용된 도구 |
+| AnalysisTime | TimeSpan | 분석 소요 시간 |
+
+### 5.2 코드 이슈 (CodeIssue)
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| Id | string | 고유 ID |
+| RuleId | string | 규칙 ID (CA2100, misra-c2012-8.4 등) |
+| Title | string | 제목 |
+| Description | string | 설명 |
+| Severity | enum | Critical, High, Medium, Low, Info |
+| Category | enum | Security, Reliability, Performance, Maintainability, Style |
+| Location | object | StartLine, EndLine, StartColumn, EndColumn |
+| Tool | string | 탐지 도구 |
+| Compliance | object | CWE, MISRA, CERT 매핑 정보 |
+| SuggestedFixes | string[] | 수정 제안 |
+
+### 5.3 표준 준수 정보 (ComplianceInfo)
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| CweIds | string[] | CWE-89, CWE-119 등 |
+| CweCategory | string | CWE-658, CWE-659 |
+| MisraRules | List | MISRA 규칙 목록 |
+| CertRules | string[] | CERT 규칙 |
+
+### 5.4 MISRA 규칙 (MisraRule)
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| Standard | string | MISRA-C-2023, MISRA-CPP-2023 |
+| RuleId | string | 8.4, 17.2 등 |
+| Category | string | Required, Advisory |
+| MappingType | string | direct, conceptual |
+
+### 5.5 복잡도 리포트 (ComplexityReport)
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| Methods | List | 메서드별 복잡도 |
+| Classes | List | 클래스별 복잡도 |
+| Summary | object | 파일 요약 |
+
+### 5.6 분석 상태 (AnalysisState)
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| AnalysisId | string | 분석 ID |
+| ProjectId | string | 프로젝트 ID |
+| MrIid | int | MR IID |
+| Status | enum | Pending, AnalyzingCode, Completed, Failed |
+| TotalFiles | int | 전체 파일 수 |
+| AnalyzedFiles | int | 분석 완료 파일 수 |
+| Issues | object | 이슈 요약 |
+| Languages | object | 언어별 통계 |
+
+---
+
+## 6. 설정 파일 구조 (review.md)
+
+### 6.1 필수 섹션
+
+```yaml
+languages:
+  cpp:
+    enabled: bool
+    version: string  # c++11, c++14, c++17, c++20, c++23
+    tools:
+      clang_tidy:
+        enabled: bool
+        checks: string[]
+        disabled_checks: string[]
+      cppcheck:
+        enabled: bool
+        enable_all: bool
+      misra:
+        enabled: bool
+        standards: string[]  # MISRA-C-2023, MISRA-CPP-2023
+        compliance_level: string  # required, advisory, all
+    compile_flags: string[]
+    
+  csharp:
+    enabled: bool
+    version: string
+    framework: string
+    tools:
+      roslyn:
+        enabled: bool
+        ca_rules: bool
+```
+
+### 6.2 표준 준수 섹션
+
+```yaml
+standards:
+  cwe:
+    enabled: bool
+    version: string
+    categories: string[]
+    include: string[]
+    exclude: string[]
+    
+  misra:
+    c_2023:
+      enabled: bool
+      compliance_level: string
+      rules: map<string, string>
+    cpp_2023:
+      enabled: bool
+      compliance_level: string
+      rules: map<string, string>
+      
+  cert:
+    enabled: bool
+    standards: string[]
+```
+
+### 6.3 규칙 심각도 섹션
+
+```yaml
+cpp_rules:
+  "clang-analyzer-security.insecureAPI.strcpy": critical
+  "bugprone-use-after-move": critical
+  "misra-c2012-8.4": error
+
+csharp_rules:
+  "CA2100": error
+  "CA5350": error
+  "CS8600": warning
+```
+
+### 6.4 복잡도 섹션
+
+```yaml
+complexity:
+  enabled: bool
+  thresholds:
+    cyclomatic_complexity:
+      warning: int
+      error: int
+      critical: int
+    cognitive_complexity:
+      warning: int
+      error: int
+      critical: int
+    maintainability_index:
+      good: int
+      moderate: int
+      difficult: int
+    method_loc:
+      warning: int
+      error: int
+    class_loc:
+      warning: int
+      error: int
+  report_level: string  # low, medium, high, critical
+  refactoring_suggestions: bool
+```
+
+### 6.5 분석 설정 섹션
+
+```yaml
+analysis:
+  parallel: bool
+  max_parallel_files: int
+  timeouts:
+    cpp: int
+    csharp: int
+    default: int
+
+suggested_changes:
+  enabled: bool
+  languages: string[]
+  max_lines: int
+  auto_generate_for: string[]  # critical, high
+  validate_compilation: bool
+```
+
+---
+
+## 7. 인터페이스 요구사항
+
+### 7.1 핵심 인터페이스
+
+| 인터페이스 | 책임 |
+|------------|------|
+| ILanguageDetector | 파일 확장자/내용 기반 언어 감지 |
+| IAnalyzerFactory | 언어별 분석기 생성 |
+| IStaticAnalyzer | 정적 분석 실행 (언어별 구현) |
+| IComplexityAnalyzer | 복잡도 메트릭 계산 |
+| IGitLabService | GitLab API 통합 |
+| IConfigurationService | 설정 로드 및 캐싱 |
+| IRagService | Vector DB 검색 |
+| ILlmService | LLM 리뷰 생성 |
+| IStateManager | 분석 상태 관리 |
+
+### 7.2 C++ 분석기 하위 인터페이스
+
+| 인터페이스 | 책임 |
+|------------|------|
+| IClangTidyRunner | Clang-Tidy 실행 및 결과 파싱 |
+| ICppcheckRunner | Cppcheck 실행 및 결과 파싱 |
+| IMisraChecker | MISRA 규칙 검사 |
+
+---
+
+## 8. 외부 도구 실행 요구사항
+
+### 8.1 Clang-Tidy 실행
+
+| 항목 | 요구사항 |
+|------|----------|
+| 실행 방식 | 외부 프로세스 |
+| 입력 | 임시 파일, .clang-tidy 설정 |
+| 출력 형식 | GCC 스타일 (file:line:col: severity: message [check]) |
+| 타임아웃 | 90초 |
+| 정리 | 임시 파일 삭제 |
+
+**명령어 예시:**
+```bash
+clang-tidy <file> --format-style=none -- -std=c++17 [compile_flags]
+```
+
+### 8.2 Cppcheck 실행
+
+| 항목 | 요구사항 |
+|------|----------|
+| 실행 방식 | 외부 프로세스 |
+| 출력 형식 | GCC 템플릿 (`--template=gcc`) |
+| MISRA | `--addon=misra` |
+| CWE | `--cwe` |
+| 타임아웃 | 90초 |
+
+**명령어 예시:**
+```bash
+cppcheck --enable=all --inconclusive --std=c++17 --template=gcc --addon=misra --cwe <file>
+```
+
+### 8.3 결과 파싱 패턴
+
+**Clang-Tidy:**
+```
+file.cpp:42:5: warning: use of undeclared identifier 'x' [clang-diagnostic-error]
+```
+패턴: `^(.+?):(\d+):(\d+):\s+(warning|error|note):\s+(.+?)\s+\[(.+?)\]`
+
+**Cppcheck:**
+```
+file.cpp:42:5: error: Memory leak: ptr [memleak]
+file.cpp:42:5: warning: MISRA 8.4: ... [misra-c2012-8.4]
+```
+패턴: `^(.+?):(\d+):(\d+):\s+(error|warning|style|performance|portability):\s+(.+?)\s+\[(.+?)\]`
+
+---
+
+## 9. Redis 키 구조
+
+| 키 패턴 | 용도 | TTL |
+|---------|------|-----|
+| `static_analysis:{projectId}:{mrIid}` | 분석 상태 | 7일 |
+| `static_analysis:{projectId}:{mrIid}:files:{filePath}` | 파일별 이슈 | 7일 |
+| `complexity:{projectId}:{mrIid}:{filePath}:{methodName}` | 복잡도 상세 | 7일 |
+| `config:project:{projectId}:review` | 프로젝트 설정 | 1시간 |
+| `compilation_context:{projectId}` | 컴파일 컨텍스트 (C#) | 2시간 |
+
+---
+
+## 10. GitLab API 사용
+
+### 10.1 필요 엔드포인트
+
+| 엔드포인트 | 메서드 | 용도 |
+|------------|--------|------|
+| `/projects/:id/repository/tree` | GET | 파일 목록 |
+| `/projects/:id/repository/files/:path/raw` | GET | 파일 내용 |
+| `/projects/:id/merge_requests/:iid/changes` | GET | MR 변경사항 |
+| `/projects/:id/merge_requests/:iid/discussions` | POST | 코멘트 생성 |
+| `/projects/:id/merge_requests/:iid/code_quality_reports` | PUT | Code Quality |
+
+### 10.2 Rate Limit 대응
+
+| 전략 | 상세 |
+|------|------|
+| 배치 처리 | 코멘트 5개씩 묶어서 전송 |
+| 딜레이 | 배치 간 1초 대기 |
+| 지수 백오프 | 429 응답 시 재시도 |
+| 헤더 확인 | RateLimit-Remaining 모니터링 |
+
+---
+
+## 11. 하드웨어 요구사항
+
+### 11.1 최소 사양
+
+| 항목 | 사양 |
+|------|------|
+| CPU | 8 cores |
+| 메모리 | 32 GB |
+| 디스크 | 200 GB SSD |
+| GPU | NVIDIA RTX 3090 24GB |
+| 네트워크 | 1 Gbps |
+
+### 11.2 권장 사양
+
+| 항목 | 사양 |
+|------|------|
+| CPU | 16 cores |
+| 메모리 | 64 GB |
+| 디스크 | 500 GB NVMe SSD |
+| GPU | NVIDIA A100 40GB |
+| 네트워크 | 10 Gbps |
+
+---
+
+## 12. 소프트웨어 요구사항
+
+### 12.1 운영체제
+
+- Ubuntu 22.04 LTS 또는 24.04 LTS
+
+### 12.2 필수 소프트웨어
+
+| 소프트웨어 | 버전 |
+|------------|------|
+| Docker Engine | 24.0+ |
+| Docker Compose | 2.20+ |
+| NVIDIA Driver | 535+ |
+| NVIDIA Container Toolkit | latest |
+
+### 12.3 컨테이너 내 C++ 도구
+
+| 패키지 | 설치 명령 |
+|--------|-----------|
+| clang-17 | apt-get install clang-17 |
+| clang-tidy-17 | apt-get install clang-tidy-17 |
+| cppcheck | apt-get install cppcheck |
+| python3 | apt-get install python3 (MISRA addon용) |
+
+---
+
+## 13. 환경 변수
+
+### 13.1 필수
+
+| 변수 | 설명 |
+|------|------|
+| GITLAB_URL | GitLab 서버 URL |
+| GITLAB_TOKEN | Personal Access Token |
+| GITLAB_WEBHOOK_SECRET | Webhook 시크릿 |
+| REDIS_URL | Redis 연결 URL |
+| QDRANT_URL | Qdrant 연결 URL |
+| TEI_URL | TEI 서비스 URL |
+| VLLM_URL | vLLM 서비스 URL |
+
+### 13.2 선택
+
+| 변수 | 기본값 | 설명 |
+|------|--------|------|
+| CLANG_TIDY_PATH | /usr/bin/clang-tidy | Clang-Tidy 경로 |
+| CPPCHECK_PATH | /usr/bin/cppcheck | Cppcheck 경로 |
+| CPP_STANDARD | c++17 | 기본 C++ 표준 |
+| MAX_PARALLEL_FILES | 10 | 최대 병렬 파일 수 |
+| ANALYSIS_TIMEOUT_SECONDS | 60 | 기본 타임아웃 |
+| CPP_ANALYSIS_TIMEOUT_SECONDS | 90 | C++ 타임아웃 |
+| CONFIG_CACHE_TTL_HOURS | 1 | 설정 캐시 TTL |
+| CONTEXT_CACHE_TTL_HOURS | 2 | 컨텍스트 캐시 TTL |
+
+---
+
+## 14. 에러 처리 요구사항
+
+### 14.1 분석 실패 시
+
+| 상황 | 처리 |
+|------|------|
+| 파일 파싱 실패 | 해당 파일 스킵, 경고 로그 |
+| 도구 실행 실패 | 재시도 (최대 3회), 실패 시 스킵 |
+| 타임아웃 | 해당 파일 스킵, 경고 로그 |
+| 전체 실패 | 상태 Failed로 업데이트, 에러 메시지 저장 |
+
+### 14.2 GitLab API 실패 시
+
+| 상황 | 처리 |
+|------|------|
+| 429 (Rate Limit) | 지수 백오프 재시도 |
+| 401/403 | 인증 오류 로그, 중단 |
+| 500+ | 재시도 (최대 3회) |
+| 코멘트 실패 | 개별 코멘트 스킵, 계속 진행 |
+
+---
+
+## 15. 구현 우선순위
+
+### Phase 1: 핵심 기능 (4주)
+
+1. 언어 감지 및 라우팅
+2. C# Roslyn 분석 (기존 확장)
+3. C++ Clang-Tidy 통합
+4. C++ Cppcheck 통합
+5. GitLab Inline Comment (기존 확장)
+6. review.md 언어별 설정 파싱
+
+### Phase 2: 표준 및 복잡도 (2주)
+
+1. CWE 매핑
+2. MISRA 규칙 매핑
+3. 복잡도 분석 (C++, C#)
+4. Code Quality Report
+
+### Phase 3: LLM 및 최적화 (2주)
+
+1. 언어별 LLM 프롬프트
+2. Code Fix 생성
+3. Suggested Changes
+4. 성능 최적화
+
+---
+
+## 16. 검증 기준
+
+### 16.1 기능 검증
+
+| 항목 | 기준 |
+|------|------|
+| C++ 분석 | Clang-Tidy, Cppcheck 모두 실행 성공 |
+| C# 분석 | CA 규칙 80% 이상 동작 |
+| MISRA | Cppcheck MISRA addon 규칙 탐지 |
+| CWE | 주요 CWE 10개 이상 매핑 |
+| Inline Comment | Diff 영역 내 정확한 라인에 생성 |
+| Suggested Changes | GitLab에서 Apply 가능 |
+
+### 16.2 성능 검증
+
+| 항목 | 기준 |
+|------|------|
+| C++ 단일 파일 | 15초 이내 |
+| C# 단일 파일 | 8초 이내 |
+| 10파일 MR | 2분 이내 |
+| 동시 10 MR | 시스템 안정성 유지 |
+
+---
+
+**문서 끝**
